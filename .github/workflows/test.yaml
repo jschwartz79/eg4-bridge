@@ -19,3 +19,21 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Run unit and integration tests
         run: cargo test
+
+  addon-docker:
+    name: Build Home Assistant Add-on
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build add-on Docker image (amd64)
+        run: |
+          docker build \
+            --build-arg BUILD_FROM=ghcr.io/home-assistant/amd64-base-debian:bookworm \
+            --build-arg EG4_BRIDGE_REPO=https://github.com/${{ github.repository }}.git \
+            --build-arg EG4_BRIDGE_REF=${{ github.sha }} \
+            -t eg4-bridge-addon:test \
+            addon
+      - name: Verify eg4-bridge binary inside add-on image
+        run: docker run --rm --entrypoint /usr/local/bin/eg4-bridge eg4-bridge-addon:test --version

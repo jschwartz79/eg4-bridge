@@ -1,20 +1,25 @@
-# https://hub.docker.com/repository/docker/celsworth/lxp-bridge
-#
-# Building/publishing:
-# docker build -t celsworth/lxp-bridge .
-# docker push celsworth/lxp-bridge:latest
-#
+FROM rust:1-bookworm AS builder
 
-FROM rust:latest as builder
-WORKDIR /usr/src/lxp-bridge
-COPY Cargo.toml .
-COPY Cargo.lock .
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    pkg-config \
+    libssl-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /usr/src/eg4-bridge
+COPY Cargo.toml Cargo.lock build.rs ./
 COPY src src
 COPY db db
-RUN cargo install --path .
-
+RUN cargo build --release
 
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y openssl && rm -rf /var/lib/apt/lists/*
-COPY --from=builder /usr/local/cargo/bin/lxp-bridge /usr/local/bin/lxp-bridge
-ENTRYPOINT ["lxp-bridge", "-c", "/etc/config.yaml"]
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    libssl3 \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /etc/eg4-bridge
+COPY --from=builder /usr/src/eg4-bridge/target/release/eg4-bridge /usr/local/bin/eg4-bridge
+COPY doc/eg4_registers.json /etc/eg4-bridge/doc/eg4_registers.json
+
+ENTRYPOINT ["/usr/local/bin/eg4-bridge", "-c", "/etc/config.yaml"]
