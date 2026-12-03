@@ -21,16 +21,44 @@ fn decoder_emits_same_packet_as_parser_for_all_golden_frames() {
 }
 
 #[test]
-fn decoder_rejects_heartbeat_frame_that_parser_accepts() {
+fn decoder_accepts_19_byte_heartbeat_frame() {
     let frame = golden::HEARTBEAT;
-    assert!(Parser::parse(frame).is_ok());
+    let expected = Parser::parse(frame).expect("parser accepts heartbeat");
     let mut dec = PacketDecoder::new();
     let mut buf = BytesMut::from_iter(frame.iter().copied());
-    let err = dec.decode(&mut buf).expect_err("19-byte frame below decoder minimum");
-    assert_eq!(err.kind(), ErrorKind::InvalidData);
-    assert!(
-        err.to_string().contains("too small"),
-        "unexpected error: {err}"
+    let got = dec.decode(&mut buf).expect("decoder accepts 19-byte heartbeat").expect("full frame");
+    assert_eq!(got, expected);
+    assert!(buf.is_empty());
+}
+
+#[test]
+fn tcp_frame_factory_matches_wire_format() {
+    use eg4_bridge::eg4::inverter::Serial;
+    use eg4_bridge::eg4::packet::{DeviceFunction, Heartbeat, Packet, TcpFrameFactory, TranslatedData};
+    use std::str::FromStr;
+
+    let datalog = Serial::from_str("2222222222").unwrap();
+    let factory = TcpFrameFactory::new(datalog);
+
+    let hb = Packet::Heartbeat(Heartbeat { datalog });
+    let hb_bytes = factory.create_frame(&hb).unwrap();
+    assert_eq!(hb_bytes.as_slice(), golden::HEARTBEAT);
+
+    let read_input = Packet::TranslatedData(TranslatedData {
+        datalog: Serial::from_str("XXXXXXXXXX").unwrap(),
+        device_function: DeviceFunction::ReadInput,
+        inverter: Serial::from_str("XXXXXXXXXX").unwrap(),
+        register: 12,
+        values: vec![1, 0],
+    });
+    let x_factory = TcpFrameFactory::new(Serial::from_str("XXXXXXXXXX").unwrap());
+    let frame = x_factory.create_frame(&read_input).unwrap();
+    assert_eq!(
+        frame,
+        vec![
+            161, 26, 1, 0, 32, 0, 1, 194, 88, 88, 88, 88, 88, 88, 88, 88, 88, 88, 18, 0, 0, 4,
+            88, 88, 88, 88, 88, 88, 88, 88, 88, 88, 12, 0, 1, 0, 220, 47
+        ]
     );
 }
 

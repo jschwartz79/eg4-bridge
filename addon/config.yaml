@@ -1,5 +1,5 @@
 name: EG4 Bridge
-version: "0.20.0"
+version: "0.20.1"
 slug: eg4-bridge
 description: Local monitoring and control for EG4 inverters (including EG4 6000XP) bridged to Home Assistant via MQTT
 url: "https://github.com/jschwartz79/eg4-bridge"

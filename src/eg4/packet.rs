@@ -1678,26 +1678,25 @@ impl TcpFrameFactory {
 
     pub fn create_frame(&self, packet: &Packet) -> Result<Vec<u8>> {
         let data_bytes = packet.bytes();
-        let mut frame = Vec::new();
-        
-        // Add datalog
+        // LXP/EG4 TCP wire format:
+        // [0..2]   magic prefix: [0xA1, 0x1A] (161, 26)
+        // [2..4]   protocol (u16 LE)
+        // [4..6]   frame_length = 12 + data_bytes.len() (u16 LE)
+        // [6]      0x01
+        // [7]      tcp_function (193=Heartbeat, 194=TranslatedData, 195=ReadParam, 196=WriteParam)
+        // [8..18]  datalog serial (10 bytes)
+        // [18..]   data_bytes
+        let frame_length = (12 + data_bytes.len()) as u16;
+        let mut frame = Vec::with_capacity(6 + frame_length as usize);
+
+        frame.extend_from_slice(&[161, 26]);
+        frame.extend_from_slice(&packet.protocol().to_le_bytes());
+        frame.extend_from_slice(&frame_length.to_le_bytes());
+        frame.push(1);
+        frame.push(packet.tcp_function() as u8);
         frame.extend_from_slice(&self.datalog.data());
-        
-        // Add packet type
-        frame.push(match packet {
-            Packet::TranslatedData(_) => 0x01,
-            Packet::ReadParam(_) => 0x02,
-            Packet::WriteParam(_) => 0x03,
-            Packet::Heartbeat(_) => 0x04,
-        });
-        
-        // Add data length (2 bytes)
-        let len = data_bytes.len() as u16;
-        frame.extend_from_slice(&len.to_be_bytes());
-        
-        // Add data
         frame.extend_from_slice(&data_bytes);
-        
+
         Ok(frame)
     }
 }

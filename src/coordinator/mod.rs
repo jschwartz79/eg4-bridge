@@ -929,6 +929,9 @@ impl Coordinator {
             if inverter.publish_holdings_on_connect() {
                 let channels = self.channels.clone();
                 tokio::spawn(async move {
+                    // Brief pause so we don't collide with the dongle's initial burst on connect
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    let pacing_ms = inverter.delay_ms().unwrap_or(250).max(250);
                     info!("Reading holding registers on connect for inverter {}", datalog);
                     for start_register in (0u16..=200).step_by(40) {
                         if let Err(e) = commands::read_hold::ReadHold::new(
@@ -948,11 +951,7 @@ impl Coordinator {
                                 e
                             );
                         }
-                        if let Some(delay_ms) = inverter.delay_ms() {
-                            if delay_ms > 0 {
-                                tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
-                            }
-                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(pacing_ms)).await;
                     }
                 });
             }

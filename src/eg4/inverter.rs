@@ -237,49 +237,12 @@ enum ConnectionExit {
 
 impl Inverter {
     pub fn new(config: ConfigWrapper, inverter: &config::Inverter, channels: Channels) -> Self {
-        let message_timestamps = Arc::new(MessageTimestamps::new());
-        let timestamps_clone = Arc::clone(&message_timestamps);
-        let datalog = inverter.datalog().map(|s| s.to_string()).unwrap_or_default();
-        let channels_clone = channels.clone();
-        
-        // Start the timer thread
-        tokio::spawn(async move {
-            loop {
-                let time_since_sent = timestamps_clone.time_since_sent();
-                let time_since_received = timestamps_clone.time_since_received();
-                
-                if time_since_sent > 60 || time_since_received > 60 {
-                    warn!(
-                        "Inverter {}: No messages for {} seconds (sent) / {} seconds (received)",
-                        datalog,
-                        time_since_sent,
-                        time_since_received
-                    );
-
-                    // If no messages received for 120 seconds, send a heartbeat
-                    if time_since_received >= 120 {
-                        info!("Inverter {}: Sending heartbeat after {} seconds of silence", datalog, time_since_received);
-                        
-                        let heartbeat = Packet::Heartbeat(crate::eg4::packet::Heartbeat {
-                            datalog: datalog.parse().expect("datalog must be valid"),
-                        });
-
-                        if let Err(e) = channels_clone.to_inverter.send(ChannelData::Packet(heartbeat)) {
-                            error!("Failed to send heartbeat to inverter {}: {}", datalog, e);
-                        }
-                    }
-                }
-                
-                tokio::time::sleep(Duration::from_secs(30)).await;
-            }
-        });
-
         Self {
             config: config.clone(),
             host: inverter.host().to_string(),
             channels,
             shared_stats: Arc::new(Mutex::new(PacketStats::default())),
-            message_timestamps,
+            message_timestamps: Arc::new(MessageTimestamps::new()),
         }
     }
 
@@ -525,16 +488,21 @@ impl Inverter {
     async fn sender(&self, mut writer: tokio::net::tcp::OwnedWriteHalf) -> ConnectionExit {
         let mut receiver = self.channels.to_inverter.subscribe();
         let inverter_config = self.config();
-        let frame_factory = TcpFrameFactory::new(inverter_config.datalog().expect("datalog must be set"));
 
         loop {
             match receiver.recv().await {
                 Ok(data) => {
                     match data {
                         ChannelData::Packet(packet) => {
+                            let my_datalog = self.config().datalog().expect("datalog must be set");
+                            if packet.datalog() != my_datalog {
+                                continue;
+                            }
+
                             // Update timestamp when sending packet
                             self.message_timestamps.update_sent();
-                            
+
+                            let frame_factory = TcpFrameFactory::new(my_datalog);
                             let bytes = match frame_factory.create_frame(&packet) {
                                 Ok(bytes) => bytes,
                                 Err(e) => {
@@ -615,35 +583,6 @@ impl Inverter {
         let inverter_config = self.config();
         let mut to_inverter_rx = self.channels.to_inverter.subscribe();
         let config = self.config.clone();
-
-        // Start a separate task for sending ReadParam requests
-        let channels_clone = self.channels.clone();
-        let inverter_config_clone = inverter_config.clone();
-        tokio::spawn(async move {
-            loop {
-                // Wait 45 seconds before sending requests
-                tokio::time::sleep(Duration::from_secs(45)).await;
-
-                // Create and send ReadParam requests
-                let read_input_packet = Packet::ReadParam(ReadParam {
-                    datalog: inverter_config_clone.datalog().expect("datalog must be set"),
-                    register: 0x0004,
-                    values: vec![],
-                });
-                let read_hold_packet = Packet::ReadParam(ReadParam {
-                    datalog: inverter_config_clone.datalog().expect("datalog must be set"),
-                    register: 0x0003,
-                    values: vec![],
-                });
-
-                if let Err(e) = channels_clone.to_inverter.send(ChannelData::Packet(read_input_packet)) {
-                    warn!("Failed to send ReadInput request: {}", e);
-                }
-                if let Err(e) = channels_clone.to_inverter.send(ChannelData::Packet(read_hold_packet)) {
-                    warn!("Failed to send ReadHold request: {}", e);
-                }
-            }
-        });
 
         loop {
             // Check if we've exceeded the configured timeout
@@ -767,6 +706,15 @@ impl Inverter {
 
                             updates
                         };
+
+                        // Echo heartbeats back to the dongle only when heartbeats are enabled
+                        if let Packet::Heartbeat(_) = &packet_clone {
+                            if inverter_config.heartbeats() {
+                                if let Err(e) = self.channels.to_inverter.send(ChannelData::Packet(packet_clone.clone())) {
+                                    warn!("Failed to echo heartbeat to inverter: {}", e);
+                                }
+                            }
+                        }
 
                         // Process the packet immediately
                         if let Err(e) = self.handle_incoming_packet(packet_clone) {

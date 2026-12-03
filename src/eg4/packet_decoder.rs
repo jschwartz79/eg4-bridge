@@ -15,8 +15,8 @@ use tokio_util::codec::Decoder;
 const MAX_PACKET_SIZE: usize = 1024; // Adjust this value based on protocol specifications
 // Magic header bytes that identify a valid LXP packet
 const HEADER_BYTES: [u8; 2] = [161, 26];
-// Minimum valid packet size: header(2) + protocol(2) + length(2) + unknown(1) + tcp_function(1) + datalog(10) + min_payload(2)
-const MIN_PACKET_SIZE: usize = 20;
+// Minimum valid packet size: header(2) + protocol(2) + length(2) + unknown(1) + tcp_function(1) + datalog(10) + heartbeat_len(1) = 19 bytes
+const MIN_PACKET_SIZE: usize = 19;
 
 pub struct PacketDecoder(());
 
